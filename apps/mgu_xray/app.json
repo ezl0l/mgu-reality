@@ -1,0 +1,27 @@
+{
+  "id": "mgu_xray",
+  "title": "Xray VPN",
+  "description": "VLESS + REALITY for iDrive 7. Import a profile from your phone and use the local proxy in MGU Store or your apps.",
+  "version": "0.1.0",
+  "vendor": "ezl0l",
+  "loggingId": "OAXV",
+  "mguHmi": ["ID7"],
+  "autostart": true,
+  "cyrillicFont": true,
+  "maxDiskUsage": 67108864,
+  "memoryKB": 196608,
+  "signals": {},
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Xray VPN",
+      "buttons": [
+        ["BTN_TOGGLE", "Подключить / отключить"],
+        ["BTN_PROFILES", "Профили"],
+        ["BTN_PAIR", "Импорт с телефона"],
+        ["BTN_CHECK", "Проверить"]
+      ]
+    }
+  ]
+}

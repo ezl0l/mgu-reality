@@ -1,0 +1,10 @@
+/oap-sdk
+/dist/
+/preview/
+__pycache__/
+.DS_Store
+*.tmp
+
+/kit/emu
+/kit/tools/emu.js
+/kit/tools/hu-stub.js
