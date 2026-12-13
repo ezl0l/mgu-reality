@@ -12,6 +12,7 @@
       "requires": {
         "mgu-uplink": "0.7.0",
         "mgu-deploy": "0.7.0",
+        "mgu-reality-import": "0.1.0",
         "idrive7-renderd": "2.1.15",
         "mgu-inputgate": "1.0.0"
       },
@@ -22,6 +23,7 @@
         "output": "dist/store/{id}@{version}.tgz",
         "shared": ["kit", "tools/build.py", "third_party", "oap-sdk"]
       }
-    }
+    },
+    { "id": "mgu-reality-import", "kind": "tool", "path": "native/mgu-reality-import" }
   ]
 }

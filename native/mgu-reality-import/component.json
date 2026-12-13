@@ -1,0 +1,16 @@
+{
+  "id": "mgu-reality-import",
+  "kind": "tool",
+  "version": "0.1.0",
+  "title": "Xray VPN — импорт по Wi-Fi",
+  "description": "Opens the Xray VPN import port on the BMW hotspot only while the app is accepting an import.",
+  "mguHmi": ["ID7"],
+  "files": [
+    { "path": "pair-access.sh", "mode": "0755" }
+  ],
+  "units": [{ "name": "mgu-reality-import.service" }],
+  "enable": [{ "unit": "mgu-reality-import.service", "target": "multi-user.target" }],
+  "recmgr": ["mgu-reality-import"],
+  "restart": ["mgu-reality-import.service"],
+  "uninstallable": true
+}

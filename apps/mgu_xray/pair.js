@@ -12,11 +12,9 @@ const PORT = 17893;
 const TTL = 180000;
 
 function address() {
-    const addresses = Object.values(os.networkInterfaces()).reduce((all, list) => all.concat(list), []);
-    const ipv4 = addresses.filter((item) => item.family === 'IPv4' && !item.internal);
-    const hotspot = ipv4.find((item) => item.address === '172.16.222.97');
-    const local = ipv4.find((item) => /^(?:192\.168\.|10\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)/.test(item.address));
-    return (hotspot || local || {}).address;
+    const hotspot = (os.networkInterfaces().wlan_bridge || []).find((item) =>
+        item.family === 'IPv4' && item.address === '172.16.222.97');
+    return hotspot && hotspot.address;
 }
 
 function matrix(url) {
@@ -31,10 +29,15 @@ const html = `<!doctype html><html lang="ru"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Xray VPN · iDrive</title><link rel="stylesheet" href="/style.css">
 <main><p class="brand">XRAY VPN <span>iDrive</span></p><h1>Импорт с телефона</h1>
-<p>В Happ откройте нужный сервер → «Поделиться» → «Копировать». Вставьте ссылку ниже.</p>
+<p>Скопируйте ссылку на сервер или подписку из Happ либо кабинета провайдера.</p>
 <form id="import">
-<label for="link">Профиль VLESS</label>
-<textarea id="link" rows="3" maxlength="4096" placeholder="vless://…" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+<label for="link">Сервер или подписка</label>
+<textarea id="link" rows="3" maxlength="4096" placeholder="vless://… или https://…" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+<section id="subscription" hidden>
+<label for="headers">Заголовки подписки</label>
+<textarea id="headers" rows="5" maxlength="4096" placeholder="X-HWID: …&#10;X-Device-OS: …&#10;X-Device-Model: …&#10;X-Ver-OS: …" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+<p>Если провайдер требует заголовки, укажите по одному на строку. Можно задать User-Agent.</p>
+</section>
 <label class="toggle"><input id="edit" type="checkbox"> Обновить список маршрутизации</label>
 <section id="rules" hidden>
 <label for="list">Домены, IP или CIDR</label>
@@ -124,7 +127,7 @@ class Pairing {
         req.on('error', () => {});
         req.on('data', (chunk) => {
             size += chunk.length;
-            if (size > 17000) req.destroy();
+            if (size > 37000) req.destroy();
             else chunks.push(chunk);
         });
         req.on('end', () => {

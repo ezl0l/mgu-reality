@@ -3,6 +3,7 @@
 const mgu = require('./kit/mgu');
 const Client = require('./client');
 const { MODES, LABELS } = require('./routing');
+const subscriptionUrl = require('./subscription').subscriptionUrl;
 
 const C = {
     bg: '#0a1019', panel: '#101b2a', inset: '#172638', stroke: '#294156',
@@ -105,13 +106,15 @@ mgu.run({
         function repaint(force) {
             const profile = client.selected();
             const conf = client.config;
+            const subscription = conf.subscription;
             const pairing = client.pair.session;
             const session = pairing && pairing.matrix ? pairing : null;
             const time = session ? Math.max(0, Math.ceil((session.expires - Date.now()) / 1000)) : 0;
             const stamp = JSON.stringify([sidebar, page, deleteId, client.status, client.message, client.latency,
                 client.checking, conf.mode, conf.desired, conf.resume, conf.selected, conf.routes.length,
                 client.profiles.map((item) => [item.id, item.name]), Boolean(client.pending), Boolean(pairing),
-                session && session.expires, time, uiError]);
+                session && session.expires, time, uiError, client.refreshing, client.subscriptionMessage,
+                subscription && subscription.links.length]);
             if (stamp === last && !force) return;
             last = stamp;
             const cv = ctx.canvas(1600, 520).clear(C.bg);
@@ -149,11 +152,14 @@ mgu.run({
                 button(cv, 1273, 216, 275, 45, 'Импорт / список', showPair, 'import', false);
                 const resume = 'После запуска  ' + (conf.resume ? 'Вкл.' : 'Выкл.');
                 button(cv, 1273, 271, 275, 45, resume, action(() => client.toggleResume()), 'resume', false);
+                button(cv, 1273, 326, 275, 45, 'Подписка', action(() => openSidebar('subscription')), 'subscription', false);
                 text(cv, 'SOCKS5  127.0.0.1:17890', 788, 372, 23, C.dim);
                 text(cv, 'HTTP  127.0.0.1:17891', 788, 408, 23, C.dim);
             } else if (sidebar === 'profiles') {
                 text(cv, 'Профили', 788, 106, 34, C.text, 'bold');
                 button(cv, 1330, 74, 218, 48, 'К настройкам', showProfiles, 'back', false);
+                const pages = Math.max(1, Math.ceil(client.profiles.length / 4));
+                page = Math.min(page, pages - 1);
                 const items = client.profiles.slice(page * 4, page * 4 + 4);
                 if (!items.length) text(cv, 'Сохранённых профилей пока нет', 788, 160, 25, C.dim);
                 items.forEach((item, index) => {
@@ -161,30 +167,52 @@ mgu.run({
                     const current = item.id === conf.selected;
                     button(cv, 788, y, 532, 47, trim(item.name, 35) + (current ? '  ·  выбран' : ''),
                         action(() => { deleteId = null; client.select(item.id); }), 'profile-' + item.id, current);
-                    const confirm = deleteId === item.id;
-                    button(cv, 1335, y, 213, 47, confirm ? 'Подтвердить' : 'Удалить',
-                        action(() => {
-                            if (!confirm) { deleteId = item.id; return; }
-                            client.remove(item.id);
-                            page = Math.min(page, Math.max(0, Math.ceil(client.profiles.length / 4) - 1));
-                            deleteId = null;
-                        }), 'remove-' + item.id, false);
+                    if (client.isManual(item.id)) {
+                        const confirm = deleteId === item.id;
+                        button(cv, 1335, y, 213, 47, confirm ? 'Подтвердить' : 'Удалить',
+                            action(() => {
+                                if (!confirm) { deleteId = item.id; return; }
+                                client.remove(item.id);
+                                deleteId = null;
+                            }), 'remove-' + item.id, false);
+                    } else text(cv, 'Подписка', 1345, y + 31, 22, C.quiet);
                 });
                 button(cv, 788, 376, 333, 49, 'Импорт с телефона', showPair, 'profiles-import', false);
-                if (client.profiles.length > 4) button(cv, 1143, 376, 220, 49, page ? 'Страница 2/2' : 'Страница 1/2',
-                    action(() => { page = 1 - page; deleteId = null; }), 'profiles-next', false);
+                if (pages > 1) button(cv, 1143, 376, 275, 49, 'Страница ' + (page + 1) + '/' + pages,
+                    action(() => { page = (page + 1) % pages; deleteId = null; }), 'profiles-next', false);
+            } else if (sidebar === 'subscription') {
+                text(cv, 'Подписка', 788, 106, 34, C.text, 'bold');
+                button(cv, 1330, 74, 218, 48, 'К настройкам', action(() => openSidebar('routing')), 'back', false);
+                if (subscription) {
+                    text(cv, trim(subscriptionUrl(subscription.url).hostname, 44), 788, 170, 29, C.text, 'bold');
+                    text(cv, 'Серверов: ' + subscription.links.length, 788, 213, 23, C.dim);
+                    if (client.subscriptionMessage) text(cv, trim(client.subscriptionMessage, 71), 788, 258, 22, C.amber);
+                    button(cv, 788, 291, 287, 53, client.refreshing ? 'Загрузка…' : 'Обновить',
+                        action(() => client.requestSubscription()), 'refresh', !client.refreshing);
+                    const confirm = deleteId === 'subscription';
+                    button(cv, 1100, 291, 273, 53, confirm ? 'Подтвердить' : 'Удалить подписку', action(() => {
+                        if (!confirm) { deleteId = 'subscription'; return; }
+                        client.removeSubscription();
+                        deleteId = null;
+                    }), 'remove-subscription', false);
+                } else text(cv, 'Добавьте HTTPS-ссылку с телефона', 788, 173, 25, C.dim);
+                button(cv, 788, 376, 333, 49, subscription ? 'Заменить с телефона' : 'Импорт с телефона', showPair, 'subscription-import', false);
             } else {
                 text(cv, 'Импорт с телефона', 788, 106, 34, C.text, 'bold');
                 if (client.pending && session) {
                     const pending = client.pending;
-                    text(cv, pending.profile ? trim(pending.profile.name, 39) : 'Обновление правил', 788, 174, 29, C.text, 'bold');
-                    text(cv, pending.routes ? 'Адресов в списке: ' + pending.routes.length : 'Профиль готов к сохранению',
+                    const name = pending.subscription ? pending.subscription.hostname : pending.profile && pending.profile.name;
+                    text(cv, name ? trim(name, 39) : 'Обновление правил', 788, 174, 29, C.text, 'bold');
+                    const detail = pending.subscription ? 'Сохранить HTTPS-подписку' : 'Профиль готов к сохранению';
+                    text(cv, pending.routes ? 'Адресов в списке: ' + pending.routes.length : detail,
                         788, 220, 23, C.dim);
-                    button(cv, 788, 290, 280, 56, 'Сохранить', action(() => { client.acceptPair(); openSidebar('routing'); }), 'accept', true);
+                    button(cv, 788, 290, 280, 56, 'Сохранить', action(() => {
+                        client.acceptPair(); openSidebar(pending.subscription ? 'subscription' : 'routing');
+                    }), 'accept', true);
                 } else if (session) {
                     text(cv, 'Подключите телефон к Wi-Fi BMW', 788, 159, 24, C.dim);
                     text(cv, 'Откройте QR камерой телефона', 788, 204, 24, C.text);
-                    text(cv, 'Вставьте ссылку из Happ', 788, 249, 24, C.text);
+                    text(cv, 'Вставьте сервер или подписку', 788, 249, 24, C.text);
                     text(cv, 'Код истечёт через ' + time + ' с', 788, 336, 22, C.quiet);
                     qrImage(cv, session.matrix, 1266, 150);
                 } else if (pairing) {

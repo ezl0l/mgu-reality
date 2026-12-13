@@ -16,7 +16,7 @@ function parse(link) {
     if (typeof link !== 'string' || Buffer.byteLength(link, 'utf8') > MAX_LINK) {
         throw new Error('Вставьте одну ссылку vless://.');
     }
-    link = link.trim();
+    link = link.trim().replace(/^vless\\:/, 'vless:');
     if (!/^vless:\/\//.test(link) || /[\s\x00-\x1f]/.test(link)) {
         throw new Error('Вставьте одну ссылку vless://.');
     }
@@ -24,7 +24,7 @@ function parse(link) {
     try { url = new URL(link); } catch (_) { throw new Error('Ссылка VLESS не читается.'); }
     const query = url.searchParams;
     const required = new Set(['type', 'security', 'encryption', 'flow', 'sni', 'pbk', 'sid', 'fp', 'spx',
-        'headerType', 'path', 'host', 'mode', 'serviceName', 'authority', 'alpn', 'pqv']);
+        'headerType', 'path', 'host', 'mode', 'serviceName', 'authority', 'alpn', 'pqv', 'node_id', 'mantaray-routing']);
     for (const [key, value] of query.entries()) {
         if (!required.has(key) && value) throw new Error('Ссылка содержит неподдерживаемые параметры.');
         if (query.getAll(key).length > 1 || /[\x00-\x1f\x7f]/.test(value)) {

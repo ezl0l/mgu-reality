@@ -11,12 +11,23 @@ const { MODES, parseList } = require('./routing');
 const { Pairing } = require('./pair');
 const { proxyLatency } = require('./check');
 const prepareRuntime = require('./runtime-exec');
+const { LIMIT: SUBSCRIPTION_LIMIT, fetchSubscription, subscriptionUrl, subscriptionHeaders } = require('./subscription');
 
 const LIMIT = 8;
 const RETRY_MS = 8000;
 
 function defaults() {
-    return { selected: null, links: [], mode: 'all', routes: [], resume: false, desired: false };
+    return { selected: null, links: [], mode: 'all', routes: [], resume: false, desired: false, subscription: null };
+}
+
+function profilesFor(config) {
+    const links = config.links.concat(config.subscription ? config.subscription.links : []);
+    const unique = new Map();
+    for (const link of links) {
+        const profile = parse(link);
+        if (!unique.has(profile.id)) unique.set(profile.id, profile);
+    }
+    return Array.from(unique.values());
 }
 
 function read(file) {
@@ -58,22 +69,30 @@ class Client {
         this.retryAt = 0;
         this.latency = null;
         this.checking = false;
+        this.subscriptionMessage = '';
+        this.refreshing = false;
         this.pair = new Pairing((payload) => this.stage(payload));
         try {
             const saved = read(this.file);
-            const profiles = saved.links.slice(0, LIMIT).map(parse);
+            const links = saved.links.slice(0, LIMIT).map((link) => parse(link).link);
+            const stored = saved.subscription;
+            const subscription = stored ? { url: subscriptionUrl(stored.url).href,
+                headers: stored.headers || '', links: stored.links.slice(0, SUBSCRIPTION_LIMIT).map((link) => parse(link).link),
+                requested: stored.requested === true } : null;
+            const profiles = profilesFor({ links, subscription });
             this.config = {
                 selected: profiles.some((p) => p.id === saved.selected) ? saved.selected : (profiles[0] || {}).id || null,
-                links: profiles.map((profile) => profile.link),
+                links,
                 mode: MODES.includes(saved.mode) ? saved.mode : 'all',
                 routes: parseList((saved.routes || []).join('\n')),
                 resume: saved.resume === true,
                 desired: saved.resume === true && saved.desired === true,
+                subscription,
             };
         } catch (error) {
             if (error.code !== 'ENOENT') this.message = 'Не удалось прочитать сохранённые профили.';
         }
-        this.profiles = this.config.links.map(parse);
+        this.profiles = profilesFor(this.config);
     }
 
     start() {
@@ -91,6 +110,9 @@ class Client {
 
     save(update) {
         const value = Object.assign({}, this.config, update);
+        const profiles = profilesFor(value);
+        if (!profiles.some((profile) => profile.id === value.selected)) value.selected = (profiles[0] || {}).id || null;
+        if (!value.selected) value.desired = false;
         const temp = this.file + '.' + crypto.randomBytes(6).toString('hex');
         try {
             fs.writeFileSync(temp, JSON.stringify(value), { mode: 0o600, flag: 'wx' });
@@ -100,20 +122,28 @@ class Client {
             throw new Error('Не удалось сохранить настройки.');
         }
         this.config = value;
-        this.profiles = value.links.map(parse);
+        this.profiles = profiles;
     }
 
     selected() { return this.profiles.find((profile) => profile.id === this.config.selected); }
 
     stage(payload) {
         if (!payload || typeof payload.link !== 'string') throw new Error('Не удалось прочитать данные.');
-        const profile = payload.link ? parse(payload.link) : null;
+        const isSubscription = /^(https:\/\/|happ:\/\/add\/)/i.test(payload.link);
+        const profile = payload.link && !isSubscription ? parse(payload.link) : null;
+        let subscription = null;
+        if (isSubscription) {
+            const url = subscriptionUrl(payload.link);
+            const headers = payload.headers === undefined ? '' : payload.headers;
+            subscriptionHeaders(headers);
+            subscription = { url: url.href, hostname: url.hostname, headers };
+        }
         const routes = payload.routes === undefined ? null : parseList(payload.routes);
-        if (!profile && !routes) throw new Error('Нет изменений для импорта.');
-        if (profile && this.profiles.length >= LIMIT && !this.profiles.some((p) => p.id === profile.id)) {
+        if (!profile && !routes && !subscription) throw new Error('Нет изменений для импорта.');
+        if (profile && this.config.links.length >= LIMIT && !this.isManual(profile.id)) {
             throw new Error('Удалите один из 8 сохранённых профилей.');
         }
-        this.pending = { profile, routes };
+        this.pending = { profile, routes, subscription };
     }
 
     cancelPair() {
@@ -131,9 +161,11 @@ class Client {
         if (!item || !this.pair.session || Date.now() >= this.pair.session.expires) return this.cancelPair();
         const update = {};
         if (item.profile) {
-            update.links = this.profiles.filter((p) => p.id !== item.profile.id).map((p) => p.link).concat(item.profile.link);
+            update.links = this.config.links.filter((link) => parse(link).id !== item.profile.id).concat(item.profile.link);
             update.selected = this.config.selected || item.profile.id;
         }
+        if (item.subscription) update.subscription = { url: item.subscription.url, headers: item.subscription.headers,
+            links: this.config.subscription ? this.config.subscription.links : [], requested: true };
         if (item.routes !== null) update.routes = item.routes;
         this.save(update);
         this.cancelPair();
@@ -147,10 +179,44 @@ class Client {
     }
 
     remove(id) {
-        const remaining = this.profiles.filter((profile) => profile.id !== id);
-        const selected = this.config.selected === id ? (remaining[0] || {}).id || null : this.config.selected;
-        this.save({ links: remaining.map((p) => p.link), selected, desired: Boolean(selected) && this.config.desired });
-        this.restart();
+        const selected = this.config.selected;
+        this.save({ links: this.config.links.filter((link) => parse(link).id !== id) });
+        if (selected !== this.config.selected) this.restart();
+    }
+
+    isManual(id) { return this.config.links.some((link) => parse(link).id === id); }
+
+    removeSubscription() {
+        const selected = this.config.selected;
+        this.save({ subscription: null });
+        this.subscriptionMessage = '';
+        if (selected !== this.config.selected) this.restart();
+    }
+
+    requestSubscription() {
+        if (!this.config.subscription || this.refreshing) return;
+        this.save({ subscription: Object.assign({}, this.config.subscription, { requested: true }) });
+        this.subscriptionMessage = '';
+        this.subscriptionRetryAt = 0;
+        this.tick();
+    }
+
+    async refreshSubscription(lease, subscription) {
+        this.refreshing = true;
+        this.subscriptionMessage = 'Загружаем подписку…';
+        try {
+            const links = await fetchSubscription(subscription, lease, resolveAddress);
+            if (subscription !== this.config.subscription) return;
+            const selected = this.config.selected;
+            this.save({ subscription: Object.assign({}, subscription, { links, requested: false }) });
+            this.subscriptionMessage = 'Обновлено: ' + links.length + ' серверов.';
+            if (selected !== this.config.selected) this.restart();
+        } catch (error) {
+            if (subscription !== this.config.subscription) return;
+            try { this.save({ subscription: Object.assign({}, subscription, { requested: false }) }); }
+            catch (_) { this.subscriptionRetryAt = Date.now() + 30000; }
+            this.subscriptionMessage = error.message || 'Не удалось обновить подписку.';
+        } finally { this.refreshing = false; }
     }
 
     setMode(mode) {
@@ -196,6 +262,12 @@ class Client {
 
     async tick() {
         if (this.pending && !this.pair.session) this.pending = null;
+        const lease = this.readLease();
+        const subscription = this.config.subscription;
+        if (subscription && subscription.requested && !this.refreshing) {
+            if (!lease) this.subscriptionMessage = 'Подписка ждёт подключения mgu-uplink.';
+            else if (!this.subscriptionRetryAt || Date.now() >= this.subscriptionRetryAt) this.refreshSubscription(lease, subscription);
+        }
         if (!this.config.desired || !this.selected()) {
             this.status = 'offline';
             return;
@@ -204,7 +276,6 @@ class Client {
             this.status = 'noroutes';
             return;
         }
-        const lease = this.readLease();
         if (!lease) {
             if (this.process) this.stopChild();
             this.status = 'uplink';

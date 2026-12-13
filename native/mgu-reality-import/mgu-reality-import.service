@@ -1,0 +1,18 @@
+[Unit]
+Description=BMW Wi-Fi access for Xray VPN profile import
+After=oapcontroller.service
+RequiresMountsFor=/var/opt
+
+[Service]
+Type=simple
+ExecStart=/bin/sh /var/opt/mgu-reality-import/current/pair-access.sh
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
