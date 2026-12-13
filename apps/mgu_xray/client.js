@@ -10,6 +10,7 @@ const { parse, xrayConfig } = require('./profile');
 const { MODES, parseList } = require('./routing');
 const { Pairing } = require('./pair');
 const { proxyLatency } = require('./check');
+const prepareRuntime = require('./runtime-exec');
 
 const LIMIT = 8;
 const RETRY_MS = 8000;
@@ -43,8 +44,9 @@ function resolveAddress(address, servers) {
 class Client {
     constructor(dataDir, options) {
         this.file = path.join(dataDir, 'mgu-xray-profiles.json');
-        this.binary = options && options.binary || path.join(__dirname, 'xray');
-        this.launcher = options && options.binary ? null : path.join(__dirname, 'parent-exec');
+        const binary = options && options.binary;
+        this.runtime = binary ? { binary, launcher: null } : null;
+        this.assets = binary ? path.dirname(binary) : __dirname;
         this.lease = options && options.lease || '/run/mgu-uplink/lease.json';
         this.demo = Boolean(options && options.demo);
         this.config = defaults();
@@ -219,11 +221,17 @@ class Client {
             const profile = this.selected();
             const ip = await resolveAddress(profile.address, lease.dns);
             if (generation !== this.generation || JSON.stringify(this.readLease()) !== fingerprint) return;
+            if (!this.runtime) {
+                try { this.runtime = prepareRuntime(this.assets); } catch (_) {
+                    throw new Error('Не удалось подготовить Xray к запуску.');
+                }
+            }
+            const { binary, launcher } = this.runtime;
             const password = crypto.randomBytes(18).toString('hex');
             const args = ['run', '-format', 'json', '-c', 'stdin:'];
-            const env = { XRAY_LOCATION_ASSET: path.dirname(this.binary), GOMAXPROCS: '2', GOMEMLIMIT: '80MiB' };
-            const shellArgs = this.launcher ? [String(process.pid), this.binary].concat(args) : args;
-            const child = spawn(this.launcher || this.binary, shellArgs, { stdio: ['pipe', 'ignore', 'ignore'], env });
+            const env = { XRAY_LOCATION_ASSET: this.assets, GOMAXPROCS: '2', GOMEMLIMIT: '80MiB' };
+            const shellArgs = launcher ? [String(process.pid), binary].concat(args) : args;
+            const child = spawn(launcher || binary, shellArgs, { stdio: ['pipe', 'ignore', 'ignore'], env });
             const exited = () => {
                 if (this.process !== child) return;
                 this.process = null;

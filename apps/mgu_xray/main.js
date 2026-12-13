@@ -105,11 +105,13 @@ mgu.run({
         function repaint(force) {
             const profile = client.selected();
             const conf = client.config;
-            const session = client.pair.session;
+            const pairing = client.pair.session;
+            const session = pairing && pairing.matrix ? pairing : null;
             const time = session ? Math.max(0, Math.ceil((session.expires - Date.now()) / 1000)) : 0;
             const stamp = JSON.stringify([sidebar, page, deleteId, client.status, client.message, client.latency,
                 client.checking, conf.mode, conf.desired, conf.resume, conf.selected, conf.routes.length,
-                client.profiles.map((item) => [item.id, item.name]), Boolean(client.pending), session && session.expires, time, uiError]);
+                client.profiles.map((item) => [item.id, item.name]), Boolean(client.pending), Boolean(pairing),
+                session && session.expires, time, uiError]);
             if (stamp === last && !force) return;
             last = stamp;
             const cv = ctx.canvas(1600, 520).clear(C.bg);
@@ -185,6 +187,8 @@ mgu.run({
                     text(cv, 'Вставьте ссылку из Happ', 788, 249, 24, C.text);
                     text(cv, 'Код истечёт через ' + time + ' с', 788, 336, 22, C.quiet);
                     qrImage(cv, session.matrix, 1266, 150);
+                } else if (pairing) {
+                    text(cv, 'Открываем страницу импорта…', 788, 172, 25, C.dim);
                 } else {
                     text(cv, 'Для импорта нужна локальная сеть MGU', 788, 172, 25, C.dim);
                     button(cv, 788, 210, 280, 56, 'Открыть QR', showPair, 'pair-retry', true);

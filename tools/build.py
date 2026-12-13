@@ -94,6 +94,7 @@ def package(source):
     manifest = source / "package.json"
     pkg = json.loads(manifest.read_text())
     pkg["mguInternet"] = True
+    pkg["mguHmi"] = ["ID7"]
     pkg["license"] = "MIT"
     manifest.write_text(json.dumps(pkg, indent=2) + "\n")
     install_assets(source / "javascript")
